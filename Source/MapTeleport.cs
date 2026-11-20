@@ -319,7 +319,7 @@ internal static class MapTeleport {
         // Anchor the hazard-respawn location to a known-safe spot before the hero can touch anything lethal, so a
         // hazard death recovers after one respawn instead of looping (see ReapplyHazardRespawnAfterEntry for why a
         // cross-scene teleport also needs a re-apply after FinishedEnteringScene).
-        var hero = HeroController.instance;
+        var hero = HeroController.UnsafeInstance;
         if (hero == null) return;
         if (hasSafeSpot) {
             hero.SetHazardRespawn(safeSpot, hero.cState.facingRight);
@@ -361,7 +361,7 @@ internal static class MapTeleport {
     // (used on scene entry / respawn): it raycasts down from the target onto the terrain and accounts for the hero's
     // collider height. useExtended searches the full scene height, so the click drops onto the floor beneath it.
     private static void PlaceHeroOnGround(Vector2 target) {
-        var hero = HeroController.instance;
+        var hero = HeroController.UnsafeInstance;
         if (hero == null) return;
         var ground = hero.FindGroundPoint(target, true);
         hero.transform.position = new Vector3(ground.x, ground.y, hero.transform.position.z);
