@@ -1,5 +1,6 @@
 using HarmonyLib;
 using JetBrains.Annotations;
+using MapWarp.Compat;
 using UnityEngine;
 
 namespace MapWarp.Source;
@@ -25,7 +26,7 @@ internal static class QuestMarkerDeclutter {
         if (__instance is not QuestMapMarker) return true;
         // Only past the game's default zoom scale; at or below it, keep the normal edge arrow.
         var map = MapTeleport.Current;
-        if (map == null || map.transform.localScale.x <= InventoryMapManager.SceneMapEndScale.x) return true;
+        if (map == null || map.transform.localScale.x <= GameCompat.SceneMapEndScale) return true;
         if (!__instance.gameObject.activeSelf) return false;
 
         var t = __instance.transform;

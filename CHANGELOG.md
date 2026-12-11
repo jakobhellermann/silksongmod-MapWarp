@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.2.3
+- Add support for Silksong 1.0.33337
+
 ## 1.2.2
 - Fix performance bug where mapwarp would take a second to initialize on startup
 

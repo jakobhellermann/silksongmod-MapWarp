@@ -1,6 +1,7 @@
 using System;
 using HarmonyLib;
 using JetBrains.Annotations;
+using MapWarp.Compat;
 using UnityEngine;
 
 namespace MapWarp.Source;
@@ -15,7 +16,7 @@ public class MapNavigation : MonoBehaviour {
     private const float MaxSize = 30f;
     // Map localScale bounds for the zoomed (scene map) view, where zoom scales the map instead of the camera.
     // Floor at the game's smallest zoom scale so you can't zoom out past its default view.
-    private static readonly float MinScale = InventoryMapManager.SceneMapStartScale.x;
+    private static readonly float MinScale = GameCompat.SceneMapStartScale;
     private const float MaxScale = 8f;
 
     // The Map Camera's (and Decorator Camera's) default orthographic size, from the persistent GameCameras
