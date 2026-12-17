@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.2.4
+- Include respawn spots for Sea of Sorrow locations
+
 ## 1.2.3
 - Add support for Silksong 1.0.33337
 
