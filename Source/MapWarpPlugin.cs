@@ -16,6 +16,7 @@ public partial class MapWarpPlugin : BaseUnityPlugin {
     internal static ConfigEntry<bool> InstantMapOpen = null!;
     internal static ConfigEntry<bool> ShowRespawnPoints = null!;
     internal static ConfigEntry<bool> AlwaysCompass = null!;
+    internal static ConfigEntry<bool> ShowIslandMaps = null!;
 
     private Harmony harmony = null!;
 
@@ -39,6 +40,8 @@ public partial class MapWarpPlugin : BaseUnityPlugin {
                 "When hovering a room on the map, mark its safe respawn points (transition / hazard-respawn spots).");
             AlwaysCompass = Config.Bind("Map", "Always show compass", false,
                 "Always show your position on the map, as if the Compass tool were equipped.");
+            ShowIslandMaps = Config.Bind("Map", "Show Sea of Sorrow islands", true,
+                "Show Sea of Sorrow islands on the world map.");
 
             harmony = Harmony.CreateAndPatchAll(GetType().Assembly);
             ToastManager.Install();
@@ -55,6 +58,7 @@ public partial class MapWarpPlugin : BaseUnityPlugin {
         try {
             harmony.UnpatchSelf();
             MapWarp.Source.InstantMapOpen.Restore();
+            IslandMaps.Restore();
 
             foreach (var c in FindObjectsByType<MapRoomBorders>(FindObjectsInactive.Include, FindObjectsSortMode.None))
                 Destroy(c);

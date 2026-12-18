@@ -26,15 +26,40 @@ internal static class Patches {
 
     [HarmonyPostfix]
     [HarmonyPatch(typeof(GameMap), nameof(GameMap.EnableUnlockedAreas))]
-    private static void EnableUnlockedAreasPostfix(GameMap __instance) => MapReveal.RevealRooms(__instance);
+    private static void EnableUnlockedAreasPostfix(GameMap __instance, MapZone? setCurrent) {
+        IslandMaps.ShowUnlockedZones(__instance, setCurrent);
+        MapReveal.RevealRooms(__instance);
+    }
+
+    [HarmonyPrefix]
+    [HarmonyPatch(typeof(GameMap), nameof(GameMap.WorldMap))]
+    private static void WorldMapPrefix(GameMap __instance) => IslandMaps.ShiftIslands(__instance);
 
     [HarmonyPostfix]
     [HarmonyPatch(typeof(GameMap), nameof(GameMap.WorldMap))]
-    private static void WorldMapPostfix() => MapNavigation.ResetView();
+    private static void WorldMapPostfix(GameMap __instance) {
+        IslandMaps.ExpandPanBounds(__instance);
+        MapNavigation.ResetView();
+    }
+
+    [HarmonyPrefix]
+    [HarmonyPatch(typeof(GameMap), nameof(GameMap.TryOpenQuickMap))]
+    private static void TryOpenQuickMapPrefix(GameMap __instance) => IslandMaps.ShiftIslands(__instance);
 
     [HarmonyPostfix]
     [HarmonyPatch(typeof(GameMap), nameof(GameMap.TryOpenQuickMap))]
-    private static void TryOpenQuickMapPostfix() => MapNavigation.ResetView();
+    private static void TryOpenQuickMapPostfix(GameMap __instance) {
+        IslandMaps.RestoreIslandQuickmapPosition(__instance);
+        MapNavigation.ResetView();
+    }
+
+    [HarmonyPostfix]
+    [HarmonyPatch(typeof(GameMap), nameof(GameMap.CloseQuickMap))]
+    private static void CloseQuickMap() => IslandMaps.Restore();
+
+    [HarmonyPostfix]
+    [HarmonyPatch(typeof(InventoryMapManager), nameof(InventoryMapManager.OnDisable))]
+    private static void InventoryMapDisable() => IslandMaps.Restore();
 
     [HarmonyPostfix]
     [HarmonyPatch(typeof(GameMap), nameof(GameMap.IsLostInAbyssPreMap))]
