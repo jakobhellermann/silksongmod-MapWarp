@@ -43,7 +43,6 @@ public partial class MapWarpPlugin : BaseUnityPlugin {
             harmony = Harmony.CreateAndPatchAll(GetType().Assembly);
             ToastManager.Install();
 
-            // On hot reload the GameMap already exists, so its Start/OnEnable patches won't fire.
             MapSetup.Setup();
         } catch (Exception e) {
             Log.Info($"Plugin {Name} ({Id}) failed to initialize: {e}");

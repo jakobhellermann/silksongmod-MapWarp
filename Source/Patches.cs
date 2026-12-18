@@ -12,10 +12,6 @@ internal static class Patches {
     private static void IsUnlocked(ref bool __result) => MapReveal.ForceUnlocked(ref __result);
 
     [HarmonyPostfix]
-    [HarmonyPatch(typeof(GameMap), nameof(GameMap.Start))]
-    private static void GameMapStart() => MapSetup.Setup();
-
-    [HarmonyPostfix]
     [HarmonyPatch(typeof(GameMap), nameof(GameMap.OnEnable))]
     private static void GameMapOnEnable() => MapSetup.Setup();
 
