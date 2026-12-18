@@ -26,7 +26,7 @@ internal static class IslandMaps {
     private static readonly Dictionary<Transform, Vector3> originalPositions = new();
     private static readonly List<GameObject> activated = [];
 
-    private static bool Enabled => MapWarpPlugin.ShowIslandMaps.Value;
+    private static bool Enabled => !MapWarpPlugin.HideIslandsInMainMap.Value;
 
     internal static void ShiftIslands(GameMap map) {
         if (!Enabled) return;
