@@ -1,7 +1,8 @@
 # Changelog
 
-## 1.2.4
+## 1.3.0
 - Include respawn spots for Sea of Sorrow locations
+- Add option "Show Sea of Sorrow Islands" for displaying them on the main map
 
 ## 1.2.3
 - Add support for Silksong 1.0.33337
