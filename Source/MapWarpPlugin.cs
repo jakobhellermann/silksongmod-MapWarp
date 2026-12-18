@@ -57,6 +57,7 @@ public partial class MapWarpPlugin : BaseUnityPlugin {
 
         try {
             harmony.UnpatchSelf();
+            MapWarp.Source.InstantMapOpen.Restore();
 
             foreach (var c in FindObjectsByType<MapRoomBorders>(FindObjectsInactive.Include, FindObjectsSortMode.None))
                 Destroy(c);
