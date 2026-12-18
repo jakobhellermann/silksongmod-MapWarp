@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using GlobalEnums;
+using MapWarp.Compat;
 using UnityEngine;
 
 namespace MapWarp.Source;
@@ -71,13 +72,23 @@ internal static class IslandMaps {
 
     // On islands the quick map centers on the island, so move back to regular position
     internal static void RestoreIslandQuickmapPosition(GameMap map) {
-        var sceneName = GameManager.instance.sceneName;
-        foreach (var (group, original) in originalPositions) {
-            if (!group.Find(sceneName)) continue;
+        if (CurrentIsland() is not { } island) return;
 
-            map.transform.localPosition -= Vector3.Scale(group.localPosition - original, map.transform.localScale);
-            return;
-        }
+        var shift = island.localPosition - originalPositions[island];
+        map.transform.localPosition -= Vector3.Scale(shift, map.transform.localScale);
+    }
+
+    internal static void ZoomToCurrentIsland(GameMap map, ref Vector2 position) {
+        if (!CurrentIsland()) return;
+
+        position = ((Vector2)map.mapMarkerScrollArea.center - map.currentScenePos) * GameCompat.SceneMapEndScale;
+    }
+
+    private static Transform? CurrentIsland() {
+        var sceneName = GameManager.instance.sceneName;
+        foreach (var group in originalPositions.Keys)
+            if (group.Find(sceneName)) return group;
+        return null;
     }
 
     internal static void Restore() {

@@ -1,5 +1,6 @@
 using GlobalEnums;
 using HarmonyLib;
+using UnityEngine;
 
 namespace MapWarp.Source;
 
@@ -52,6 +53,11 @@ internal static class Patches {
         IslandMaps.RestoreIslandQuickmapPosition(__instance);
         MapNavigation.ResetView();
     }
+
+    [HarmonyPostfix]
+    [HarmonyPatch(typeof(GameMap), nameof(GameMap.GetZoomPosition))]
+    private static void GetZoomPosition(GameMap __instance, ref Vector2 __result) =>
+        IslandMaps.ZoomToCurrentIsland(__instance, ref __result);
 
     [HarmonyPostfix]
     [HarmonyPatch(typeof(GameMap), nameof(GameMap.CloseQuickMap))]
