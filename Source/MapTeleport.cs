@@ -9,43 +9,29 @@ using Object = UnityEngine.Object;
 
 namespace MapWarp.Source;
 
-[HarmonyPatch]
 internal static class MapTeleport {
-    private static readonly AccessTools.FieldRef<GameMap, Vector2> currentSceneSize =
-        AccessTools.FieldRefAccess<GameMap, Vector2>("currentSceneSize");
-
-    // Cross-scene teleports go through a "dreamGate" transition. The destination position isn't known until the new
-    // scene's tilemap is loaded, so we stash the click's normalized room position here and resolve it to world
-    // coordinates in the PositionHeroAtSceneEntrance postfix once GetSceneWidth/Height are valid for the destination.
+    // Cross-scene teleport target, resolved once the destination's scene size is known.
     private static bool pendingDreamGate;
     private static Vector2 pendingNormalized;
     private static bool pendingExact;
 
-    // Safe hazard-respawn the last PlaceHero applied (null if no safe spot was found). For a cross-scene teleport
-    // PositionHeroAtSceneEntrance promotes this into pendingReapplyRespawn so it can be re-applied after
-    // FinishedEnteringScene re-anchors the respawn to the hero's landing position (see ReapplyHazardRespawnAfterEntry).
+    // Re-applied after FinishedEnteringScene of a cross-scene teleport, see ReapplyHazardRespawnAfterEntry.
     private static (Vector3 pos, bool facingRight)? lastSafeRespawn;
     private static (Vector3 pos, bool facingRight)? pendingReapplyRespawn;
 
-    // The room (loadable scene) currently under the cursor, updated every frame the map is open and drawn next
-    // to the cursor by MapNavigation.OnGUI. Null when no map is open / no room is hovered.
+    // Room under the cursor while a map is open.
     internal static string? PreviewRoom;
 
-    // Every loadable room whose box currently contains the cursor, with its map-sprite bounds — usually one, but
-    // several where room boxes overlap. MapNavigation draws the respawn points of all of them (not just the
-    // selected room), so you can see every safe spot at an overlap. Reused list, refilled each frame.
+    // Every room whose box contains the cursor; room boxes can overlap. Reused each frame.
     internal static readonly List<(string room, Bounds bounds)> PreviewCandidates = new();
 
-    // The teleport target under the cursor, shown by MapNavigation.OnGUI under the room name: the clicked
-    // position in game-unit world coordinates (normalized × the room's embedded scene size). Null when no room
-    // is hovered or the room has no embedded size.
+    // Teleport target under the cursor in world coordinates, null without a hovered room or its scene size.
     internal static string? PreviewTarget;
 
     private static HashSet<object>? addressableKeys;
 
-    // Shift-to-exact teleport is disabled for now: at overlapping room boxes the nearest-respawn-point selection
-    // can resolve to the wrong scene, so an exact click lands out of bounds there. The default (snap to nearest
-    // safe spot) is unaffected. Re-enable once scene selection is pixel-accurate (see the sprite-coverage idea).
+    // Where room boxes overlap, the scene selection can pick the wrong scene and an exact teleport lands out of
+    // bounds.
     private const bool ExactTeleportEnabled = false;
 
     internal static bool IsLoadableScene(string sceneName) {
@@ -57,26 +43,20 @@ internal static class MapTeleport {
         return addressableKeys.Contains("Scenes/" + sceneName);
     }
 
-    // The live GameMap, refreshed each frame from its own Update; read by MapNavigation.
+    // The live GameMap, set from its Update.
     internal static GameMap? Current;
 
-    [HarmonyPostfix]
-    [HarmonyPatch(typeof(GameMap), "Update")]
-#pragma warning disable HARMONIZE001
-    // ReSharper disable once InconsistentNaming
-    private static void GameMapUpdate(GameMap __instance) {
-#pragma warning restore HARMONIZE001
-        // Runs every frame on the game's GameMap.Update — guard so an exception can't break it.
+    // Runs every frame, so errors must not escape.
+    internal static void OnMapUpdate(GameMap map) {
         try {
-            Current = __instance;
-            HandleMap(__instance);
+            Current = map;
+            HandleMap(map);
         } catch (Exception e) {
             ClearPreview();
             Log.Error(e);
         }
     }
 
-    // Reset the per-frame cursor preview state (no map open / no room hovered).
     private static void ClearPreview() {
         PreviewRoom = null;
         PreviewTarget = null;
@@ -89,9 +69,7 @@ internal static class MapTeleport {
             return;
         }
 
-        // The Map Camera renders only while a map (world or quick) is actually open. gameObject.activeInHierarchy on
-        // GameMap stays true even when closed, so this is what gates the feature to "a map is open" — and unlike
-        // canPan it's also true in the quick map, which is too small to pan.
+        // GameMap stays active when closed; the map camera only renders while a map (also the quick map) is open.
         var mapCamGo = gameMap.gameObject.activeInHierarchy ? GameObject.Find("Map Camera") : null;
         var mapCam = mapCamGo != null ? mapCamGo.GetComponent<Camera>() : null;
         if (mapCam == null || !mapCam.isActiveAndEnabled) {
@@ -102,19 +80,16 @@ internal static class MapTeleport {
         var gm = GameManager.instance;
         var hasRoom = TryGetRoomUnderCursor(mapCam, out var best, out var normalized);
 
-        // Update the cursor preview every frame (drawn by MapNavigation.OnGUI).
         PreviewRoom = hasRoom ? best.Name : null;
 
-        // The preview target is the raw clicked position, i.e. where a Shift teleport lands (a default teleport
-        // snaps to the nearest safe spot instead). Only show it while Shift is held so it isn't misleading.
-        // world = normalized * the room's embedded scene size, matching exactly where the teleport lands.
+        // Where a Shift teleport lands, so only shown with Shift.
         var showTarget = ExactTeleportEnabled && hasRoom &&
                          (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift));
         PreviewTarget = showTarget && SceneSizes.Get(best.Name) is { } size
             ? $"{normalized.x * size.x:0}, {normalized.y * size.y:0}"
             : null;
 
-        // Left mouse is used for drag-panning (MapNavigation), so teleport is bound to a discrete right-click.
+        // Left mouse pans the map.
         if (!Input.GetMouseButtonDown(1)) return;
 
         if (!hasRoom) {
@@ -124,15 +99,13 @@ internal static class MapTeleport {
 
         if (gm == null) return;
 
-        // Default lands at the nearest safe spot (transition / hazard-respawn marker) to the click; holding
-        // Shift teleports to the exact clicked position instead (which may be inside terrain or hazards).
         var exact = ExactTeleportEnabled &&
                     (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift));
 
         var targetScene = best.Name;
         if (targetScene == gm.sceneName) {
             CloseInventoryMap();
-            var sceneSize = currentSceneSize(gameMap);
+            var sceneSize = gameMap.currentSceneSize;
             PlaceHero(new Vector2(normalized.x * sceneSize.x, normalized.y * sceneSize.y), exact);
             return;
         }
@@ -147,8 +120,7 @@ internal static class MapTeleport {
         pendingDreamGate = true;
         pendingNormalized = normalized;
         pendingExact = exact;
-        // PreventCameraFadeOut: the dreamGate entry path never sends "SCENE FADE IN", so allowing the fade-out would
-        // leave the screen black. Suppressing it (a hard cut) matches what DebugMod/PreciseSavestates do for dreamGate.
+        // The dreamGate entry never sends SCENE FADE IN, so a fade-out would stay black.
         gm.BeginSceneTransition(new GameManager.SceneLoadInfo {
             SceneName = targetScene,
             HeroLeaveDirection = GatePosition.unknown,
@@ -159,49 +131,36 @@ internal static class MapTeleport {
         });
     }
 
-    private static readonly AccessTools.FieldRef<InventoryMapManager, Vector3> wideMapInitialScale =
-        AccessTools.FieldRefAccess<InventoryMapManager, Vector3>("zoneMapInitialScale");
-
     private static void CloseInventoryMap() {
         if (PlayerData.instance == null || !PlayerData.instance.isInventoryOpen) return;
 
         var mapGo = GameObject.Find("_GameCameras/HudCamera/In-game/Inventory/Map");
         if (mapGo == null) return;
 
-        // A normal close sends PANE RESET to the current (map) pane; the forced close below sends it to the wrong one.
+        // A normal close sends PANE RESET to the map pane; INVENTORY CANCEL sends it to the wrong one.
         PlayMakerFSM.FindFsmOnGameObject(mapGo, "UI Control")?.SendEvent("PANE RESET");
 
-        // Restore Time.timeScale and disablePause.
-        // INVENTORY CANCEL leaves Do Not Close set, so fix that.
-        // This leaves the map in an invalid zoom configuration, but that is fixed on next open to prevent
-        // showing the wide map mid tp.
+        // INVENTORY CANCEL leaves Do Not Close set. The map's zoom state is fixed on the next open (ResetWideMapPose).
         if (PlayMakerFSM.FindFsmOnGameObject(mapGo.transform.parent.gameObject, "Inventory Control") is { } inventoryControl) {
             inventoryControl.FsmVariables.GetFsmBool("Do Not Close").Value = false;
             inventoryControl.SendEvent("INVENTORY CANCEL");
         }
     }
 
-    // Warping may close map while it is zoomed in, leaving the wide map faded out and scaled to the zoom pose (ZoomOut never called)
-    // Heal it on the next open, before the map is shown.
-    [HarmonyPostfix]
-    [HarmonyPatch(typeof(InventoryMapManager), "OnPaneStart")]
-#pragma warning disable HARMONIZE001
-    // ReSharper disable once InconsistentNaming
-    private static void ResetWideMapPose(InventoryMapManager __instance) {
-#pragma warning restore HARMONIZE001
-        var wideMap = __instance.GetComponentInChildren<InventoryWideMap>(true);
+    // A teleport can close the map while zoomed in, so ZoomOut never runs and the wide map stays faded and scaled.
+    internal static void ResetWideMapPose(InventoryMapManager manager) {
+        var wideMap = manager.GetComponentInChildren<InventoryWideMap>(true);
         if (wideMap != null) {
             wideMap.FadeGroup.AlphaSelf = 1f;
             var offset = wideMap.PositionOffset;
-            wideMap.transform.localScale = wideMapInitialScale(__instance);
+            wideMap.transform.localScale = manager.zoneMapInitialScale;
             wideMap.transform.localPosition = new Vector3(offset.x, offset.y, wideMap.transform.localPosition.z);
         }
-        if (__instance.GetComponentInParent<InventoryPaneList>() is { } paneList) paneList.CanSwitchPanes = true;
+        if (manager.GetComponentInParent<InventoryPaneList>() is { } paneList) paneList.CanSwitchPanes = true;
     }
 
-    // Map room whose on-screen sprite bounds contain the cursor; when several overlap, the one whose nearest
-    // respawn point is closest to the cursor wins (see SceneCursorScore). Also returns the cursor's normalized
-    // [0,1] position within that room.
+    // Room whose sprite bounds contain the cursor (among overlaps, the nearest respawn point wins), with the cursor's
+    // normalized position in it.
     private static bool TryGetRoomUnderCursor(Camera mapCam, out GameMapScene best, out Vector2 normalized) {
         best = null!;
         normalized = default;
@@ -215,8 +174,7 @@ internal static class MapTeleport {
             var sr = scene.GetComponent<SpriteRenderer>();
             if (sr == null || sr.sprite == null) continue;
 
-            // Letterbox-corrected on-screen pixels (bottom-left, matching Input.mousePosition) — plain
-            // WorldToScreenPoint returns render-texture pixels and misaligns under black bars (see MapUtil).
+            // Letterbox-corrected, see MapUtil.
             var smin = MapUtil.WorldToScreen(mapCam, sr.bounds.min);
             var smax = MapUtil.WorldToScreen(mapCam, sr.bounds.max);
             float xMin = Mathf.Min(smin.x, smax.x), xMax = Mathf.Max(smin.x, smax.x);
@@ -225,14 +183,11 @@ internal static class MapTeleport {
             if (mouse.x < xMin || mouse.x > xMax) continue;
             if (mouse.y < yMin || mouse.y > yMax) continue;
 
-            // Skip pure map segments (e.g. Bonetown_top_right) — visual sub-pieces of a scene that aren't
-            // loadable scenes themselves. Only real scenes are teleport targets, and resolving to the base
-            // scene's own GameMapScene also makes the normalized position cover the whole room correctly.
+            // Map segments (e.g. Bonetown_top_right) aren't loadable scenes.
             if (!IsLoadableScene(scene.Name)) continue;
 
             PreviewCandidates.Add((scene.Name, sr.bounds));
 
-            // Among overlapping matches, pick the one whose content is nearest the cursor (SceneCursorScore).
             var dist = SceneCursorScore(mapCam, scene.Name, sr.bounds, mouse);
             if (dist < bestDist) {
                 bestDist = dist;
@@ -252,10 +207,7 @@ internal static class MapTeleport {
         return true;
     }
 
-    // Screen-space (squared) distance from the cursor to the scene's nearest respawn point — concrete in-room
-    // locations, so a smaller value means the cursor is over that scene's actual content. This disambiguates
-    // overlapping room boxes better than the box center. Falls back to the box-center distance for scenes with
-    // no respawn points; both are screen-pixel sqrMagnitudes, so they're comparable across scenes.
+    // Squared screen distance from the cursor to the scene's nearest respawn point, else to its box centre.
     private static float SceneCursorScore(Camera mapCam, string scene, Bounds worldBounds, Vector2 mouse) {
         var points = RespawnPoints.Get(scene);
         if (points == null || points.Count == 0)
@@ -272,53 +224,30 @@ internal static class MapTeleport {
         return best;
     }
 
-    // dreamGate enters the scene at a raw position resolved by PositionHeroAtSceneEntrance (vanilla can't resolve the
-    // "dreamGate" entry point, so it lands at a fallback). We override the final position here, only for teleports we
-    // initiated. Patching the caller rather than FindEntryPoint avoids sharing a patch slot with Silksong.DebugMod's
-    // greedy dreamGate prefix — this postfix runs after the position is applied, so it wins deterministically.
-    [HarmonyPostfix]
-    [HarmonyPatch(typeof(GameManager), "PositionHeroAtSceneEntrance")]
-#pragma warning disable HARMONIZE001
-    // ReSharper disable once InconsistentNaming
-    private static void PositionHeroAtSceneEntrance(GameManager __instance) {
-#pragma warning restore HARMONIZE001
+    // The game can't resolve the dreamGate entry point and lands at a fallback position. As a postfix of the caller,
+    // not FindEntryPoint, so DebugMod's dreamGate prefix can't override it.
+    internal static void PlacePendingTeleport(GameManager gm) {
         if (!pendingDreamGate) return;
         pendingDreamGate = false;
-        PlaceHero(new Vector2(pendingNormalized.x * __instance.GetSceneWidth(),
-            pendingNormalized.y * __instance.GetSceneHeight()), pendingExact);
+        PlaceHero(new Vector2(pendingNormalized.x * gm.GetSceneWidth(),
+            pendingNormalized.y * gm.GetSceneHeight()), pendingExact);
 
-        // A cross-scene teleport still runs FinishedEnteringScene after this, which re-anchors the hazard respawn to
-        // the hero's (possibly hazardous) landing position because it can't resolve the "dreamGate" entry gate.
-        // Queue the safe spot to be re-applied after that (ReapplyHazardRespawnAfterEntry).
+        // FinishedEnteringScene re-anchors the hazard respawn to the landing position afterwards.
         pendingReapplyRespawn = lastSafeRespawn;
     }
 
-    // Re-apply the safe hazard respawn after a cross-scene teleport. FinishedEnteringScene (run after
-    // PositionHeroAtSceneEntrance) sets the respawn to the hero's landing position when the entry gate is
-    // unresolved ("dreamGate"); if that landing is inside a hazard, the accepted single death would respawn back
-    // into it and loop, each respawn forcing a full blocking GC → the game grinds to ~1 fps. Overriding it here
-    // (postfix, so after that assignment) points the respawn at a known-safe spot instead.
-    [HarmonyPostfix]
-    [HarmonyPatch(typeof(HeroController), "FinishedEnteringScene")]
-#pragma warning disable HARMONIZE001
-    // ReSharper disable once InconsistentNaming
-    private static void ReapplyHazardRespawnAfterEntry(HeroController __instance) {
-#pragma warning restore HARMONIZE001
+    // Otherwise a landing inside a hazard respawns into it in a loop, each respawn with a blocking GC.
+    internal static void ReapplyHazardRespawnAfterEntry(HeroController hero) {
         if (pendingReapplyRespawn is not { } respawn) return;
         pendingReapplyRespawn = null;
-        __instance.SetHazardRespawn(respawn.pos, respawn.facingRight);
+        hero.SetHazardRespawn(respawn.pos, respawn.facingRight);
     }
 
-    // Place the hero for a teleport: by default snap to the nearest guaranteed-safe spot (a transition point or
-    // hazard-respawn marker) near the target, or ground-snap the target when the scene has none. Exact (Shift)
-    // drops the hero precisely at the clicked position instead — no ground snap, so it may land inside terrain
-    // or a hazard (the hazard respawn below still anchors a safe recovery spot).
+    // Snaps to the nearest safe spot, else the ground below the target. Exact drops the hero at the target.
     private static void PlaceHero(Vector2 target, bool exact) {
         var hasSafeSpot = TryFindNearestSafeSpot(target, out var safeSpot);
 
-        // Anchor the hazard-respawn location to a known-safe spot before the hero can touch anything lethal, so a
-        // hazard death recovers after one respawn instead of looping (see ReapplyHazardRespawnAfterEntry for why a
-        // cross-scene teleport also needs a re-apply after FinishedEnteringScene).
+        // Before the hero can touch anything lethal, so a hazard death respawns safely.
         var hero = HeroController.UnsafeInstance;
         if (hero == null) return;
         if (hasSafeSpot) {
@@ -336,8 +265,7 @@ internal static class MapTeleport {
             PlaceHeroOnGround(target);
     }
 
-    // Nearest transition / hazard-respawn marker to `target`, in the currently loaded scene — both are spots
-    // the game itself spawns the hero at, so they're always on safe ground.
+    // Nearest transition or hazard-respawn marker in the loaded scene; the game spawns the hero at both.
     private static bool TryFindNearestSafeSpot(Vector2 target, out Vector3 safeSpot) {
         var bestDist = float.MaxValue;
         safeSpot = Vector3.zero;
@@ -357,9 +285,7 @@ internal static class MapTeleport {
         return found;
     }
 
-    // A raw normalized position almost always lands inside terrain. FindGroundPoint is the game's own ground-snap
-    // (used on scene entry / respawn): it raycasts down from the target onto the terrain and accounts for the hero's
-    // collider height. useExtended searches the full scene height, so the click drops onto the floor beneath it.
+    // The game's ground snap; useExtended searches the full scene height.
     private static void PlaceHeroOnGround(Vector2 target) {
         var hero = HeroController.UnsafeInstance;
         if (hero == null) return;

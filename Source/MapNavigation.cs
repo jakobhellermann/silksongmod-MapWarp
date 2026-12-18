@@ -1,28 +1,22 @@
 using System;
-using HarmonyLib;
-using JetBrains.Annotations;
 using MapWarp.Compat;
 using UnityEngine;
 
 namespace MapWarp.Source;
 
-// Run before GameMap.Update so a pan moves the map before MapTeleport (a GameMap.Update postfix) draws
-// respawn-point marker.
+// Before GameMap.Update, so a pan moves the map before MapTeleport draws the respawn points.
 [DefaultExecutionOrder(-100)]
 [RequireComponent(typeof(Camera))]
 public class MapNavigation : MonoBehaviour {
     private const float ZoomSpeed = 0.15f;
     private const float MinSize = 1f;
     private const float MaxSize = 30f;
-    // Map localScale bounds for the zoomed (scene map) view, where zoom scales the map instead of the camera.
-    // Floor at the game's smallest zoom scale so you can't zoom out past its default view.
+    // Map localScale bounds of the zoomed scene map; the floor is the game's smallest zoom.
     private static readonly float MinScale = GameCompat.SceneMapStartScale;
     private const float MaxScale = 8f;
 
-    // The Map Camera's (and Decorator Camera's) default orthographic size, from the persistent GameCameras
-    // rig. Both cameras sit at localPosition (0,0,0); the game pans/zooms by transforming the GameMap object,
-    // never these cameras, so this is a fixed constant — no need to capture it at runtime. ResetView restores
-    // it on every map open. Recompute (e.g. after a game update) with:
+    // Default orthographic size of the Map and Decorator Camera; the game pans and zooms the GameMap, never them.
+    // Recompute with:
     //   rabex --steam-game silksong bundle coremanagers_assets__gamecameras.bundle \
     //     file object "_GameCameras/HudCamera/In-game/Game Map Rendering/Map Camera@Camera" cat | grep "orthographic size"
     internal const float DefaultOrthoSize = 8.710663795471191f;
@@ -35,17 +29,13 @@ public class MapNavigation : MonoBehaviour {
     private GUIStyle? previewStyle;
     private float prevSize = -1f;
 
-    // True while a map is open. The InputHandler patch below reads this to keep the OS cursor visible and
-    // unlocked on the map. Without it the game locks the cursor when idle (everywhere but menus), which both
-    // warps the cursor to screen-center and makes Input.mousePosition read center.
     internal static bool MapOpen;
 
     private void Awake() {
         cam = GetComponent<Camera>();
         var decoratorGo = GameObject.Find("Decorator Camera");
         decoratorCam = decoratorGo != null ? decoratorGo.GetComponent<Camera>() : null;
-        // Also reset here so a hot reload (which re-adds this component) while the map is open and panned
-        // snaps back to the default view, not just on the next WorldMap/TryOpenQuickMap.
+        // Also on hot reload with the map open.
         ResetThis();
     }
 
@@ -57,8 +47,8 @@ public class MapNavigation : MonoBehaviour {
                 return;
             }
 
-            // The zoomed scene map when it's big enough to pan, else null (wide map fits on screen). We pan/zoom
-            // this instead of the camera so the camera stays at the default pose the game's marker code assumes.
+            // Zoomed scene map when big enough to pan. Panned instead of the camera, whose default pose the marker code
+            // assumes.
             var map = MapTeleport.Current;
             var pannable = map != null && map.CanStartPan() ? map : null;
 
@@ -72,8 +62,7 @@ public class MapNavigation : MonoBehaviour {
 
     private void OnDisable() => MapOpen = false;
 
-    // Draw the teleport target (the room under the cursor, computed by MapTeleport) next to the cursor,
-    // plus the room's known safe respawn points as markers on its map sprite.
+    // Room name and teleport target next to the cursor, plus the room's respawn points.
     private void OnGUI() {
         try {
             if (!cam || !cam.enabled || !cam.gameObject.activeInHierarchy) return;
@@ -85,17 +74,13 @@ public class MapNavigation : MonoBehaviour {
             previewStyle ??= new GUIStyle(GUI.skin.label) {
                 fontSize = 13, fontStyle = FontStyle.Bold, padding = new RectOffset(5, 5, 3, 3), richText = true
             };
-            // Tint the label with the room's own area colour (its map sprite tint).
             previewStyle.normal.textColor = MapRoomBorders.AreaTint(room);
 
-            // Room name, with the exact teleport target on a smaller second line below it.
             var target = MapTeleport.PreviewTarget;
             var content = new GUIContent(string.IsNullOrEmpty(target) ? room : $"{room}\n<size=11>{target}</size>");
             var size = previewStyle.CalcSize(content);
-            // Input.mousePosition (screen space, bottom-left origin) — absolute, so unlike
-            // Event.current.mousePosition it isn't affected by GUI-matrix state between OnGUI passes.
+            // Unlike Event.current.mousePosition, not affected by the GUI matrix.
             var mp = Input.mousePosition;
-            // Place the label up-left of the cursor (offset by its own size) so the cursor never covers it.
             var rect = new Rect(mp.x - size.x, Screen.height - mp.y - size.y, size.x, size.y);
 
             var prev = GUI.color;
@@ -108,9 +93,7 @@ public class MapNavigation : MonoBehaviour {
         }
     }
 
-    // Mark the safe respawn points of every room currently under the cursor (MapTeleport.PreviewCandidates) — so
-    // where room boxes overlap you see all of their spots, not just the selected room's. Points are stored
-    // normalized [0,1] within a scene; each room's own map-sprite bounds map normalized -> world -> screen.
+    // Respawn points of every room under the cursor, stored normalized within the scene.
     private void DrawRespawnPoints() {
         if (!MapWarpPlugin.ShowRespawnPoints.Value) return;
 
@@ -123,8 +106,7 @@ public class MapNavigation : MonoBehaviour {
             if (points == null) continue;
             foreach (var p in points) {
                 var world = new Vector3(b.min.x + p.x * b.size.x, b.min.y + p.y * b.size.y, 0f);
-                // Letterbox-corrected (see MapUtil.WorldToGui) — cam.WorldToScreenPoint returns render-texture
-                // pixels, which drift from the on-screen map when the window aspect adds black bars.
+                // Letterbox-corrected, see MapUtil.WorldToGui.
                 var g = MapUtil.WorldToGui(cam, world);
                 GUI.DrawTexture(new Rect(g.x - s / 2f, g.y - s / 2f, s, s), DiamondTexture);
             }
@@ -133,9 +115,7 @@ public class MapNavigation : MonoBehaviour {
         GUI.color = prev;
     }
 
-    // Diamond marker (dark border + teal fill) baked into one texture. Border width is measured as the
-    // perpendicular distance to the fill edge, so it stays uniform along all four sides (a scaled second
-    // diamond would bulge at the tips). Built once.
+    // Diamond marker with a uniform border (a scaled second diamond would bulge at the tips).
     private static Texture2D DiamondTexture => field ??= BuildDiamond(24, borderPx: 3f);
 
     private static Texture2D BuildDiamond(int size, float borderPx) {
@@ -162,8 +142,12 @@ public class MapNavigation : MonoBehaviour {
         return tex;
     }
 
-    // Reset pan/zoom to the camera's known defaults. Called when a map (world or quick) opens, so a map
-    // always opens at its default view instead of wherever the user last left it.
+    // The game locks the cursor when idle, which warps it to the screen centre.
+    internal static void KeepCursorEnabled(ref bool enabled) {
+        if (MapOpen) enabled = true;
+    }
+
+    // Called on every map open.
     internal static void ResetView() {
         var nav = FindFirstObjectByType<MapNavigation>(FindObjectsInactive.Include);
         if (nav != null) nav.ResetThis();
@@ -179,9 +163,7 @@ public class MapNavigation : MonoBehaviour {
         }
     }
 
-    // The map camera renders to a render-scaled RenderTexture, so cam.ScreenToWorldPoint would
-    // divide the mouse pixels by the texture size instead of the screen size. Go through viewport
-    // (normalized 0..1) coordinates derived from Screen, which is resolution-independent.
+    // The map camera renders to a render-scaled texture, so go through viewport coordinates.
     private Vector3 MouseWorldPoint() {
         var mp = Input.mousePosition;
         var viewport = new Vector3(mp.x / Screen.width, mp.y / Screen.height, 0f);
@@ -204,7 +186,7 @@ public class MapNavigation : MonoBehaviour {
         var current = MouseWorldPoint();
 
         if (map != null) {
-            // Move the map (camera fixed) via the game's own UpdateMapPosition; absolute from the grab anchor.
+            // Via the game's UpdateMapPosition, absolute from the grab anchor.
             var localDelta = map.transform.parent.InverseTransformVector(current - dragOrigin);
             map.UpdateMapPosition(new Vector2(dragMapLocal.x + localDelta.x, dragMapLocal.y + localDelta.y));
             return;
@@ -220,13 +202,12 @@ public class MapNavigation : MonoBehaviour {
         if (scroll == 0) return;
 
         if (map != null) {
-            // Zoom by scaling the map (camera fixed), composing on the game's own zoom scale.
             var t = map.transform;
             var cursorWorld = MouseWorldPoint();
             var pivotLocal = t.InverseTransformPoint(cursorWorld);
             var s = Mathf.Clamp(t.localScale.x * (1f + scroll * ZoomSpeed), MinScale, MaxScale);
             t.localScale = new Vector3(s, s, t.localScale.z);
-            // Reposition so the map point under the cursor stays put.
+            // Keep the map point under the cursor in place.
             var worldShift = cursorWorld - t.TransformPoint(pivotLocal);
             var localShift = t.parent.InverseTransformVector(worldShift);
             map.UpdateMapPosition(new Vector2(t.localPosition.x + localShift.x, t.localPosition.y + localShift.y));
@@ -236,12 +217,10 @@ public class MapNavigation : MonoBehaviour {
         cam.orthographicSize = Mathf.Clamp(cam.orthographicSize * (1f - scroll * ZoomSpeed), MinSize, MaxSize);
     }
 
-    // Wide-map (camera-ortho) zoom only: keep the point under the cursor fixed across any orthographicSize change
-    // this frame — ours or the game's zoom smoothing. Works off the per-frame size delta so it's immune to that
-    // external driver. Skipped while dragging (which moves the camera and doesn't touch the size).
+    // Wide map only: keep the point under the cursor fixed across any orthographicSize change, ours or the game's
+    // zoom smoothing.
     private void AnchorZoomToCursor(GameMap? map) {
-        // Zoomed view scales the map, not the camera — force the camera back to its default pose (which marker
-        // placement assumes, clearing any leftover wide-map pan/zoom) and skip the camera anchor.
+        // The zoomed view scales the map; keep the camera at its default pose.
         if (map != null) {
             if (!Mathf.Approximately(cam.orthographicSize, DefaultOrthoSize) ||
                 cam.transform.localPosition != Vector3.zero) {
@@ -278,35 +257,5 @@ public class MapNavigation : MonoBehaviour {
         var camGo = GameObject.Find("Map Camera");
         if (camGo == null) return;
         camGo.AddComponent<MapNavigation>();
-    }
-}
-
-[HarmonyPatch(typeof(GameMap), "WorldMap")]
-internal static class MapNavigationPatchWorldMap {
-    [UsedImplicitly]
-    private static void Postfix() {
-        MapNavigation.ResetView();
-    }
-}
-
-[HarmonyPatch(typeof(GameMap), "TryOpenQuickMap")]
-internal static class MapNavigationPatchQuickMap {
-    [UsedImplicitly]
-    private static void Postfix() {
-        MapNavigation.ResetView();
-    }
-}
-
-// While a map is open, force the game's own cursor handling to keep the OS cursor enabled (visible +
-// unlocked). InputHandler otherwise locks the cursor whenever there's no mouse movement (everywhere but
-// menus), which warps it to screen-center and makes Input.mousePosition read center — breaking the mouse
-// features and the hover preview whenever the cursor is held still.
-[HarmonyPatch(typeof(InputHandler), "SetCursorEnabled", typeof(bool))]
-internal static class MapNavigationPatchCursor {
-#pragma warning disable HARMONIZE001
-    [UsedImplicitly]
-    private static void Prefix(ref bool isEnabled) {
-#pragma warning restore HARMONIZE001
-        if (MapNavigation.MapOpen) isEnabled = true;
     }
 }
